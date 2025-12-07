@@ -1,0 +1,2 @@
+@echo off
+ffmpeg -y -hide_banner -loglevel error -loop 1 -t 29.006 -i "C:/Users/Welcome/Desktop/AudiobookVideoCreator-main/AudiobookVideoCreator-main/images/Whisk_6357c2657af31299b7e47139f3c998b0dr - Copy (5).jpeg" -stream_loop -1 -t 29.006 -i "C:/Users/Welcome/Desktop/AudiobookVideoCreator-main/AudiobookVideoCreator-main/overlays/videoplayback (1).mp4" -filter_complex_script temp_filter_clip_0020_29.0s.txt -map [video] -r 24 -t 29.006 -c:v libx264 -preset veryfast -b:v 1500k -maxrate 1500k -bufsize 3000k -pix_fmt yuv420p "clip_storage\clip_0020_29.0s.mp4"
