@@ -1,9 +1,9 @@
 {
-  "images_dir": "C:/Users/PC/Desktop/CodeTool/AudioVideoCreator/images",
-  "overlays_dir": "C:/Users/PC/Desktop/CodeTool/AudioVideoCreator/overlays",
-  "storage_dir": "C:/Users/PC/Desktop/CodeTool/AudioVideoCreator/clip_storage",
+  "images_dir": "D:/CodeTool/AudioVideoCreator/images",
+  "overlays_dir": "D:/CodeTool/AudioVideoCreator/overlays",
+  "storage_dir": "D:/CodeTool/AudioVideoCreator/clip_storage",
   "last_audio_path": "",
   "last_output_path": "",
-  "seg_min": 20,
-  "seg_max": 30
+  "seg_min": 15,
+  "seg_max": 22
 }

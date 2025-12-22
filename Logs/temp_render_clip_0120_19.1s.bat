@@ -1,0 +1,2 @@
+@echo off
+ffmpeg -y -hide_banner -loglevel error -loop 1 -t 19.090 -i D:/CodeTool/AudioVideoCreator/images/156.jpg -stream_loop -1 -t 19.090 -i D:/CodeTool/AudioVideoCreator/overlays/6.mp4 -filter_complex_script Logs\temp_filter_clip_0120_19.1s.txt -map [video] -r 24 -t 19.090 -c:v libx264 -preset veryfast -b:v 1500k -maxrate 1500k -bufsize 3000k -pix_fmt yuv420p "D:\CodeTool\AudioVideoCreator\clip_storage\clip_0120_19.1s.mp4"

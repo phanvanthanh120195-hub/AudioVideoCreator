@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import List, Tuple, Dict, Optional, Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import imageio.v3 as iio
+from motion_presets import select_motion_preset, calculate_preset_position
 # -------------------------
 # Helpers
 # -------------------------
@@ -480,12 +481,18 @@ def generate_ken_burns_expr(
     out_w: int,
     out_h: int,
     seed: int
-) -> str:
+) -> Tuple[str, str, str, float, float]:
     """
-    Generates the 'zoompan' expression for a smooth Ken Burns effect.
-    Uses smoothstep interpolation: p = t/dur; p = p*p*(3-2*p).
+    Generates the 'zoompan' expression for a smooth Ken Burns effect with motion presets.
+    Uses smootherstep interpolation: p = t/dur; p = p*p*(3-2*p).
+    
+    Returns:
+        Tuple of (z_expr, x_expr, y_expr, rotation_start, rotation_end)
     """
     rnd = random.Random(seed)
+    
+    # Select motion preset
+    preset = select_motion_preset(seed)
     
     # Aspect ratios
     aspect_out = out_w / out_h
@@ -501,76 +508,40 @@ def generate_ken_burns_expr(
         
     # Zoom levels (relative to the max crop)
     # 1.0 = max crop
-    # 2.0 = 2x zoom in (smaller crop, more dramatic)
+    # 2.8 = 2.8x zoom in (smaller crop, very dramatic)
     zoom_min = 1.0
-    zoom_max = 2.0  # Increased from 1.6 for more dramatic motion
+    zoom_max = 2.8  # Increased from 2.0 for more dramatic motion
     
-    z1 = rnd.uniform(zoom_min, zoom_max)
-    z2 = rnd.uniform(zoom_min, zoom_max)
+    # Use preset zoom values if specified, otherwise random
+    if preset['zoom_start'] is not None:
+        z1 = preset['zoom_start']
+        z2 = preset['zoom_end']
+    else:
+        z1 = rnd.uniform(zoom_min, zoom_max)
+        z2 = rnd.uniform(zoom_min, zoom_max)
     
     # Crop sizes
     w1, h1 = w_crop_max / z1, h_crop_max / z1
     w2, h2 = w_crop_max / z2, h_crop_max / z2
     
-    # Random centers
-    def get_random_center(w_crop, h_crop):
-        min_x = w_crop / 2
-        max_x = img_w - w_crop / 2
-        min_y = h_crop / 2
-        max_y = img_h - h_crop / 2
-        return rnd.uniform(min_x, max_x), rnd.uniform(min_y, max_y)
-
-    x1, y1 = get_random_center(w1, h1)
-    x2, y2 = get_random_center(w2, h2)
+    # Calculate positions based on preset
+    x1, y1 = calculate_preset_position(preset, img_w, img_h, w1, h1, True, rnd)
+    x2, y2 = calculate_preset_position(preset, img_w, img_h, w2, h2, False, rnd)
+    
+    # Rotation values from preset
+    rotation_start = preset['rotation_start']
+    rotation_end = preset['rotation_end']
     
     # FFmpeg Expression Construction
     # Using SMOOTHERSTEP (polynomial degree 5) for ultra-smooth motion
-    # This is smoother than smoothstep (degree 3)
-    
-    # Smootherstep formula (Ken Perlin):
-    # p = time / duration
-    # p = clamp(p, 0, 1)
-    # s = p^3 * (p * (p * 6 - 15) + 10)
-    # This gives C2 continuity (smooth acceleration AND jerk)
-    
-    # Interpolation:
-    # val = v1 + (v2 - v1) * s
-    
-    # We need to define variables in the expression to keep it readable (or just inline it).
-    # FFmpeg expressions support st(var, val) and ld(var).
-    
-    # Variables:
-    # 0: duration
-    # 1: p (linear progress)
-    # 2: s (smooth progress)
-    # 3: current width (w_curr)
-    # 4: current height (h_curr)
-    # 5: current center x (x_curr)
-    # 6: current center y (y_curr)
-    
-    # We construct a single string for 'z', 'x', 'y'.
-    # Since 'z' is evaluated first, we can compute shared vars there?
-    # Actually, zoompan evaluates z, then x, then y.
-    # We can compute everything in 'z' and store in variables, then load in x and y.
     
     # Constants
     dur = duration
-    
-    # Expression for Z (zoom factor)
-    # FFmpeg zoom is relative to input size. 
-    # Our math calculates crop size.
-    # zoom = img_w / w_curr (assuming we crop width)
-    # But wait, zoompan works by cropping a window of size (iw/zoom) x (ih/zoom).
-    # So w_curr = img_w / zoom  => zoom = img_w / w_curr.
-    
-    # Let's build the expression string.
-    # We use string formatting carefully.
     
     expr_setup = (
         f"st(0, {dur});"                  # store duration
         f"st(1, time/ld(0));"             # p = time / duration
         # Smootherstep: s = p^3 * (p * (p * 6 - 15) + 10)
-        # Rewritten: s = p*p*p * (p*(p*6 - 15) + 10)
         f"st(2, ld(1)*ld(1)*ld(1)*(ld(1)*(ld(1)*6-15)+10));" # smootherstep
         
         # Interpolate dimensions and center
@@ -581,12 +552,6 @@ def generate_ken_burns_expr(
     )
     
     # Z expression: zoom = img_w / w_curr
-    # Note: We must handle aspect ratio. 
-    # If we crop w_curr, does it match h_curr? 
-    # Our math ensures w_curr/h_curr = aspect_out.
-    # zoompan assumes square pixels usually.
-    # zoom = iw / w_curr
-    
     expr_z = f"{expr_setup} {img_w}/ld(3)"
     
     # X expression: x_curr - w_curr/2
@@ -595,7 +560,7 @@ def generate_ken_burns_expr(
     # Y expression: y_curr - h_curr/2
     expr_y = "ld(6) - ld(4)/2"
     
-    return expr_z, expr_x, expr_y
+    return expr_z, expr_x, expr_y, rotation_start, rotation_end
 
 # -------------------------
 # Filtergraph Builder
@@ -670,9 +635,9 @@ def build_filtergraph(
         except Exception:
             w_img, h_img = 1920, 1080
 
-        # Generate Ken Burns Math
+        # Generate Ken Burns Math with Rotation
         clip_seed = seed + i
-        z_expr, x_expr, y_expr = generate_ken_burns_expr(
+        z_expr, x_expr, y_expr, rot_start, rot_end = generate_ken_burns_expr(
             total_dur, w_img, h_img, width, height, clip_seed
         )
         
@@ -696,15 +661,19 @@ def build_filtergraph(
         else:
             eq_filter = f"eq=contrast={c:.2f}:brightness={b:.2f}:saturation={s:.2f},"
 
+        # Construct rotation expression (degrees to radians: deg * PI/180)
+        # Smooth interpolation using same smootherstep as zoom/pan
+        rot_expr = f"{rot_start}*PI/180 + ({rot_end}-{rot_start})*PI/180*pow(t/{total_dur}, 3)*(pow(t/{total_dur}, 2)*6-15*t/{total_dur}+10)"
+        
         # Construct Filter Chain for this segment
-        # Step A: Process Image (Ken Burns + Color)
-        # Note: zoompan outputs what it gets, or yuv420p.
+        # Step A: Process Image (Ken Burns + Rotation + Color)
         base_filter = (
             f'[{img_idx}:v]'
             f'{flip_filter}'
             f'{eq_filter}'
             f'format=yuv420p,'
-            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={int(total_dur*fps)}:s={width}x{height}:fps={fps}"
+            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={int(total_dur*fps)}:s={width}x{height}:fps={fps},"
+            f"rotate=a='{rot_expr}':fillcolor=black@0:bilinear=1"
             f'[base{i}]'
         )
         filters.append(base_filter)
